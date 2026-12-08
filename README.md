@@ -1,5 +1,7 @@
 # payments-engine
 
+[![CI](https://github.com/fernando1000/payments-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/fernando1000/payments-engine/actions/workflows/ci.yml)
+
 A toy payments engine. It replays a CSV of transactions (deposits, withdrawals,
 disputes, resolves and chargebacks) against client accounts and prints the
 final state of every account as CSV.
@@ -7,6 +9,8 @@ final state of every account as CSV.
 ```sh
 cargo run --release -- transactions.csv > accounts.csv
 ```
+
+Requires Rust 1.77 or newer.
 
 The input file is the only argument. Accounts are written to **stdout**; rows
 that are malformed or rejected are reported on **stderr** and skipped, so they
@@ -66,6 +70,8 @@ cargo test
   duplicate ids, whitespace and precision, and malformed rows.
 
 The code is formatted with `cargo fmt` and passes `cargo clippy --all-targets -- -D warnings`.
+GitHub Actions checks formatting and lints, and runs the tests on Linux, Windows
+and macOS with the latest stable Rust and with the minimum supported version (1.77).
 
 ## Assumptions
 
