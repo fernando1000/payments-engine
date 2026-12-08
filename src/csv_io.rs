@@ -1,8 +1,8 @@
 //! Reading transactions from, and writing accounts to, CSV.
 
-use std::io::{Read, Write};
+use std::io::{Chain, Read, Write};
 
-use csv::{DeserializeError, ErrorKind, ReaderBuilder, StringRecord, Trim};
+use csv::{DeserializeError, ErrorKind, ReaderBuilder, StringRecord, Terminator, Trim};
 use rust_decimal::Decimal;
 use serde::Serialize;
 use thiserror::Error;
@@ -38,9 +38,10 @@ pub enum InputError {
 /// Rows are never collected and a single row buffer is reused, so memory use
 /// does not depend on the input size. Surrounding whitespace is ignored and
 /// the `amount` column may be omitted on rows that do not need it
-/// (`dispute,1,1`). A bad row yields an `Err` item and reading continues.
+/// (`dispute,1,1`). Blank lines are skipped. A bad row yields an `Err` item and
+/// reading continues.
 pub struct TransactionReader<R> {
-    reader: csv::Reader<R>,
+    reader: csv::Reader<Chain<R, &'static [u8]>>,
     headers: StringRecord,
     row: StringRecord,
 }
@@ -48,9 +49,27 @@ pub struct TransactionReader<R> {
 impl<R: Read> TransactionReader<R> {
     /// Fails only if the header row cannot be read.
     pub fn new(input: R) -> Result<Self, csv::Error> {
-        let mut reader = ReaderBuilder::new().trim(Trim::All).flexible(true).from_reader(input);
+        // Every row must end with exactly one `\n` for `last_row_line` to hold:
+        // `\n` is the only terminator (a Windows `\r` is removed by trimming),
+        // and a final `\n` is appended in case the input lacks one. If it did
+        // not, the extra empty line is skipped like any blank line.
+        let mut reader = ReaderBuilder::new()
+            .terminator(Terminator::Any(b'\n'))
+            .trim(Trim::All)
+            .flexible(true)
+            .from_reader(input.chain(&b"\n"[..]));
         let headers = reader.headers()?.clone();
         Ok(Self { reader, headers, row: StringRecord::new() })
+    }
+
+    /// The input line on which the row just read ends.
+    ///
+    /// `StringRecord::position` is not used: it marks where reading started,
+    /// which is an earlier line when blank lines (or the `\n` of a Windows
+    /// line ending) precede the row. After a row the reader stands just past
+    /// its `\n`, at the start of the next line.
+    fn last_row_line(&self) -> u64 {
+        self.reader.position().line() - 1
     }
 }
 
@@ -58,16 +77,23 @@ impl<R: Read> Iterator for TransactionReader<R> {
     type Item = Result<Row, InputError>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        match self.reader.read_record(&mut self.row) {
-            Ok(false) => None,
-            Ok(true) => Some(parse_row(&self.row, &self.headers)),
-            Err(error) => Some(Err(error.into())),
+        loop {
+            match self.reader.read_record(&mut self.row) {
+                Ok(false) => return None,
+                Ok(true) if is_blank(&self.row) => {}
+                Ok(true) => return Some(parse_row(&self.row, &self.headers, self.last_row_line())),
+                Err(error) => return Some(Err(error.into())),
+            }
         }
     }
 }
 
-fn parse_row(row: &StringRecord, headers: &StringRecord) -> Result<Row, InputError> {
-    let line = row.position().map_or(0, |position| position.line());
+/// A line with nothing but whitespace, such as `\r` in a Windows file.
+fn is_blank(row: &StringRecord) -> bool {
+    row.iter().all(str::is_empty)
+}
+
+fn parse_row(row: &StringRecord, headers: &StringRecord, line: u64) -> Result<Row, InputError> {
     let record: TransactionRecord<'_> =
         row.deserialize(Some(headers)).map_err(|error| match error.kind() {
             ErrorKind::Deserialize { err, .. } => InputError::Malformed { line, source: err.clone() },
@@ -159,6 +185,23 @@ mod tests {
         assert!(matches!(results[1], Err(InputError::Malformed { line: 3, .. })), "client out of u16 range");
         assert!(matches!(results[2], Err(InputError::Invalid { line: 4, .. })), "negative amount");
         assert!(matches!(results[3], Ok(Row { line: 5, .. })));
+    }
+
+    #[test]
+    fn line_numbers_survive_any_line_ending_and_blank_lines() {
+        // The rows sit on lines 3 and 6 of every variant.
+        let lf = "type,client,tx,amount\n\ndeposit,1,1,1.0\n\n\nwithdrawal,1,2,0.5\n";
+        let variants = [
+            lf.to_owned(),
+            lf.replace('\n', "\r\n"),
+            lf.trim_end().to_owned(),
+            lf.replace('\n', "\r\n").trim_end().to_owned(),
+            format!("{lf}\n\n"),
+        ];
+        for input in variants {
+            let lines: Vec<u64> = read_all(&input).into_iter().map(|row| row.unwrap().line).collect();
+            assert_eq!(lines, [3, 6], "{input:?}");
+        }
     }
 
     #[test]
