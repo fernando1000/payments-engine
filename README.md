@@ -114,9 +114,16 @@ document each choice here:
 - No `unsafe`, and no `unwrap`/`expect`/panicking arithmetic outside tests.
   Overflow is reported as an error instead of panicking.
 - **Per-row problems** (malformed CSV, unknown type, bad amount, rejected by the
-  engine) are written to stderr with the row's line number or transaction id,
-  and processing continues. One bad row from a partner must not stop the
-  whole batch.
+  engine) are logged to stderr with the input line number, the transaction id
+  and the reason, and processing continues. One bad row from a partner must
+  not stop the whole batch. A summary line closes every run, so an unusual
+  rejection rate is visible at a glance:
+
+  ```text
+  skipped: line 5: transaction 4: `abc` is not a decimal number
+  skipped: line 6: transaction 5 (client 2): insufficient available funds
+  summary: 8 rows read, 2 applied, 6 skipped
+  ```
 - **Fatal problems** (wrong arguments, unreadable file or header, failing to
   write the output) print a message and exit with a non-zero code.
 - Errors are typed enums (`thiserror`), so callers and tests can match on the
@@ -143,6 +150,10 @@ document each choice here:
 
 ### At larger scale, or behind a server
 
+- **Logging.** Plain lines on stderr suit a command-line tool. Inside a
+  service, the same events would go through `tracing` as structured records
+  (level, timestamp, client, tx id, reason) and the summary counters would
+  become metrics, so a spike in rejections could trigger an alert.
 - **Many concurrent streams (e.g. thousands of TCP connections).** `Engine`
   is plain data with no I/O, and `TransactionReader` accepts any `Read`, so both
   can be reused as they are. Every operation touches a single client, and a

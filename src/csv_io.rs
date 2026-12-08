@@ -2,7 +2,7 @@
 
 use std::io::{Read, Write};
 
-use csv::{ReaderBuilder, StringRecord, Trim};
+use csv::{DeserializeError, ErrorKind, ReaderBuilder, StringRecord, Trim};
 use rust_decimal::Decimal;
 use serde::Serialize;
 use thiserror::Error;
@@ -10,11 +10,25 @@ use thiserror::Error;
 use crate::account::Account;
 use crate::transaction::{ClientId, RecordError, Transaction, TransactionRecord, PRECISION};
 
+/// A transaction together with the input line it came from, so that a later
+/// rejection by the engine can still point at the offending row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Row {
+    pub line: u64,
+    pub transaction: Transaction,
+}
+
 /// A row of the input that could not be turned into a [`Transaction`].
 #[derive(Debug, Error)]
 pub enum InputError {
+    /// The row could not be read at all (invalid UTF-8, I/O failure).
+    /// The CSV error message already includes its position.
     #[error(transparent)]
-    Csv(#[from] csv::Error),
+    Read(#[from] csv::Error),
+    /// A column has the wrong type: unknown transaction type, out-of-range id...
+    #[error("line {line}: {source}")]
+    Malformed { line: u64, source: DeserializeError },
+    /// The columns parse but do not form a valid transaction.
     #[error("line {line}: {source}")]
     Invalid { line: u64, source: RecordError },
 }
@@ -41,7 +55,7 @@ impl<R: Read> TransactionReader<R> {
 }
 
 impl<R: Read> Iterator for TransactionReader<R> {
-    type Item = Result<Transaction, InputError>;
+    type Item = Result<Row, InputError>;
 
     fn next(&mut self) -> Option<Self::Item> {
         match self.reader.read_record(&mut self.row) {
@@ -52,10 +66,15 @@ impl<R: Read> Iterator for TransactionReader<R> {
     }
 }
 
-fn parse_row(row: &StringRecord, headers: &StringRecord) -> Result<Transaction, InputError> {
-    let record: TransactionRecord<'_> = row.deserialize(Some(headers))?;
+fn parse_row(row: &StringRecord, headers: &StringRecord) -> Result<Row, InputError> {
     let line = row.position().map_or(0, |position| position.line());
-    Transaction::try_from(record).map_err(|source| InputError::Invalid { line, source })
+    let record: TransactionRecord<'_> =
+        row.deserialize(Some(headers)).map_err(|error| match error.kind() {
+            ErrorKind::Deserialize { err, .. } => InputError::Malformed { line, source: err.clone() },
+            _ => InputError::Read(error),
+        })?;
+    let transaction = Transaction::try_from(record).map_err(|source| InputError::Invalid { line, source })?;
+    Ok(Row { line, transaction })
 }
 
 #[derive(Debug, Serialize)]
@@ -94,7 +113,7 @@ fn format_amount(value: Decimal) -> String {
 mod tests {
     use super::*;
 
-    fn read_all(input: &str) -> Vec<Result<Transaction, InputError>> {
+    fn read_all(input: &str) -> Vec<Result<Row, InputError>> {
         TransactionReader::new(input.as_bytes()).unwrap().collect()
     }
 
@@ -105,14 +124,24 @@ mod tests {
                      withdrawal,  2 ,2,0.1234\n\
                      dispute, 1, 1,\n\
                      resolve,1,1\n";
-        let transactions: Vec<Transaction> = read_all(input).into_iter().map(Result::unwrap).collect();
+        let rows: Vec<Row> = read_all(input).into_iter().map(Result::unwrap).collect();
         assert_eq!(
-            transactions,
+            rows,
             vec![
-                Transaction::Deposit { client: 1, tx: 1, amount: "1".parse().unwrap() },
-                Transaction::Withdrawal { client: 2, tx: 2, amount: "0.1234".parse().unwrap() },
-                Transaction::Dispute { client: 1, tx: 1 },
-                Transaction::Resolve { client: 1, tx: 1 },
+                Row {
+                    line: 2,
+                    transaction: Transaction::Deposit { client: 1, tx: 1, amount: "1".parse().unwrap() }
+                },
+                Row {
+                    line: 3,
+                    transaction: Transaction::Withdrawal {
+                        client: 2,
+                        tx: 2,
+                        amount: "0.1234".parse().unwrap()
+                    }
+                },
+                Row { line: 4, transaction: Transaction::Dispute { client: 1, tx: 1 } },
+                Row { line: 5, transaction: Transaction::Resolve { client: 1, tx: 1 } },
             ]
         );
     }
@@ -126,10 +155,10 @@ mod tests {
                      deposit,1,4,1.0\n";
         let results = read_all(input);
         assert_eq!(results.len(), 4);
-        assert!(matches!(results[0], Err(InputError::Csv(_))), "unknown type");
-        assert!(matches!(results[1], Err(InputError::Csv(_))), "client out of u16 range");
+        assert!(matches!(results[0], Err(InputError::Malformed { line: 2, .. })), "unknown type");
+        assert!(matches!(results[1], Err(InputError::Malformed { line: 3, .. })), "client out of u16 range");
         assert!(matches!(results[2], Err(InputError::Invalid { line: 4, .. })), "negative amount");
-        assert!(results[3].is_ok());
+        assert!(matches!(results[3], Ok(Row { line: 5, .. })));
     }
 
     #[test]

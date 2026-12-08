@@ -79,3 +79,28 @@ fn missing_file_is_reported() {
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("cannot open"));
 }
+
+#[test]
+fn skipped_rows_are_logged_with_line_numbers_and_a_summary() {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let output = Command::new(env!("CARGO_BIN_EXE_payments-engine"))
+        .arg(fixtures.join("malformed_rows/input.csv"))
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let log = String::from_utf8(output.stderr).unwrap();
+    let skipped: Vec<&str> = log.lines().filter(|line| line.starts_with("skipped: ")).collect();
+    // Rows 3 to 8 of the fixture are invalid, each for a different reason.
+    for (entry, line) in skipped.iter().zip(3..=8) {
+        assert!(entry.starts_with(&format!("skipped: line {line}: ")), "{entry}");
+    }
+    assert_eq!(skipped.len(), 6, "{log}");
+    assert!(log.ends_with("summary: 8 rows read, 2 applied, 6 skipped\n"), "{log}");
+
+    let output = Command::new(env!("CARGO_BIN_EXE_payments-engine"))
+        .arg(fixtures.join("spec_example/input.csv"))
+        .output()
+        .unwrap();
+    let log = String::from_utf8(output.stderr).unwrap();
+    assert!(log.contains("skipped: line 6: transaction 5 (client 2): insufficient available funds"), "{log}");
+}
