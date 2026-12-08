@@ -162,3 +162,9 @@ document each choice here:
 - `csv` and `serde`: CSV parsing and serialization.
 - `rust_decimal`: exact fixed-point decimal arithmetic.
 - `thiserror`: error type boilerplate.
+
+## AI usage
+
+This solution was developed with the help of Claude Code (Anthropic), an AI
+coding assistant, which was used to implement the code, tests and
+documentation. The full session transcript is available on request.
