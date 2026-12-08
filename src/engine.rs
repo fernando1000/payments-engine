@@ -172,7 +172,11 @@ impl Engine {
 }
 
 fn ensure_disputed(deposit: &Deposit, tx: TxId) -> Result<(), EngineError> {
-    if deposit.state == DisputeState::Disputed { Ok(()) } else { Err(EngineError::NotUnderDispute(tx)) }
+    if deposit.state == DisputeState::Disputed {
+        Ok(())
+    } else {
+        Err(EngineError::NotUnderDispute(tx))
+    }
 }
 
 #[cfg(test)]

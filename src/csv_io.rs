@@ -8,7 +8,7 @@ use serde::Serialize;
 use thiserror::Error;
 
 use crate::account::Account;
-use crate::transaction::{ClientId, PRECISION, RecordError, Transaction, TransactionRecord};
+use crate::transaction::{ClientId, RecordError, Transaction, TransactionRecord, PRECISION};
 
 /// A row of the input that could not be turned into a [`Transaction`].
 #[derive(Debug, Error)]

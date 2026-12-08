@@ -88,7 +88,11 @@ impl Account {
     }
 
     fn ensure_unlocked(&self) -> Result<(), AccountError> {
-        if self.locked { Err(AccountError::Locked) } else { Ok(()) }
+        if self.locked {
+            Err(AccountError::Locked)
+        } else {
+            Ok(())
+        }
     }
 
     /// The single place balances change: commits only if the total is representable.

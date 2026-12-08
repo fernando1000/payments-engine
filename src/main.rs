@@ -15,8 +15,8 @@ use std::io::{self, BufWriter, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use payments_engine::csv_io::{write_accounts, TransactionReader};
 use payments_engine::Engine;
-use payments_engine::csv_io::{TransactionReader, write_accounts};
 
 fn main() -> ExitCode {
     match run() {
